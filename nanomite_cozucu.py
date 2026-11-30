@@ -7,23 +7,24 @@ Nanomites ile korunmuş bir ELF ikili dosyasında (binary) Ghidra, IDA Pro ve ob
 gibi araçlar 0xCC (INT3) baytlarından sonraki artık baytları yanlış talimatlar
 (junk instructions) olarak çözer.
 
-Bu araç, izleyiciden (tracer) elde edilen nanomite tablosunu kullanarak:
+Bu araç, izleyiciden çıkarılan nanomite_tablo.h dosyasını (veya varsayılan tabloyu)
+okuyarak:
   1. Her bir 0xCC tuzağının gerçek dallanma tipini (JE, JNE, JLE, JG, JMP),
   2. Talimat uzunluğunu (2-byte short jump veya 6-byte near jump),
   3. Orijinal x86_64 makine kodu (opcode) baytlarını yeniden hesaplar ve
      binary dosyasını orijinal temiz kontrol akışına (CFG) geri döndürür.
 
 Kullanım:
-    python3 nanomite_cozucu.py <korumali_binary> <temiz_cikti_binary>
+    python3 nanomite_cozucu.py <korumali_binary> <temiz_cikti_binary> [nanomite_tablo.h]
 """
 
+import os
+import re
 import sys
 import shutil
-import struct
 
-# Izleyici (nanomite_calistirici) icinden cikarilan Nanomite Tablosu:
-# Format: (int3_sonrasi_rip_offset, target1_true, target0_false, kosul_id, mnemonic)
-NANOMITE_TABLOSU = [
+# Varsayılan tablo (nanomite_tablo.h bulunamazsa kullanılır)
+VARSAYILAN_TABLO = [
     (0x1268, 0x1512, 0x126d, 0, "ne"),
     (0x1275, 0x12c6, 0x1276, 2, "mp"),
     (0x1289, 0x12c2, 0x128a, 1, "le"),
@@ -57,7 +58,27 @@ SHORT_OPCODES = {
 NEAR_PREFIX = 0x0F
 
 
-def deobfuscate_binary(girdi_yolu: str, cikti_yolu: str) -> None:
+def tabloyu_yukle(baslik_dosyasi: str):
+    if not os.path.exists(baslik_dosyasi):
+        return VARSAYILAN_TABLO
+
+    tablo = []
+    desen = re.compile(r"\{\s*(0x[0-9a-fA-F]+)\s*,\s*(0x[0-9a-fA-F]+)\s*,\s*(0x[0-9a-fA-F]+)\s*,\s*(-?\d+)\s*,\s*\"([a-z]+)\"\s*\}")
+    with open(baslik_dosyasi, "r", encoding="utf-8") as f:
+        for satir in f:
+            eslesme = desen.search(satir)
+            if eslesme:
+                rip_off = int(eslesme.group(1), 16)
+                t1      = int(eslesme.group(2), 16)
+                t0      = int(eslesme.group(3), 16)
+                cid     = int(eslesme.group(4))
+                bayrak  = eslesme.group(5)
+                tablo.append((rip_off, t1, t0, cid, bayrak))
+    return tablo if tablo else VARSAYILAN_TABLO
+
+
+def deobfuscate_binary(girdi_yolu: str, cikti_yolu: str, tablo_yolu: str = "nanomite_tablo.h") -> None:
+    tablo = tabloyu_yukle(tablo_yolu)
     shutil.copyfile(girdi_yolu, cikti_yolu)
 
     with open(cikti_yolu, "r+b") as f:
@@ -65,19 +86,17 @@ def deobfuscate_binary(girdi_yolu: str, cikti_yolu: str) -> None:
 
         print(f"[*] Blue Team Nanomite Cozucu Baslatildi")
         print(f"[*] Girdi Dosyasi : {girdi_yolu}")
-        print(f"[*] Cikti Dosyasi : {cikti_yolu}\n")
-        print(f"{'Adr (Offset)':<14} | {'Boyut':<6} | {'Komut':<8} | {'Hedef':<10} | {'Onarilan İlk Byte'}")
+        print(f"[*] Cikti Dosyasi : {cikti_yolu}")
+        print(f"[*] Tablo Kaynagi : {tablo_yolu} ({len(tablo)} kayit)\n")
+        print(f"{'Adr (Offset)':<14} | {'Boyut':<6} | {'Komut':<8} | {'Hedef':<10} | {'Onarilan Ilk Byte'}")
         print("-" * 70)
 
         onarilan = 0
-        for rip_off, target1, target0, kosul_id, bayrak in NANOMITE_TABLOSU:
+        for rip_off, target1, target0, kosul_id, bayrak in tablo:
             gercek_offset = rip_off - 1
             boyut = target0 - gercek_offset
             komut_adi = "j" + bayrak
 
-            # nanomite_uretici yalnızca ilk baytı 0xCC yaptığı için:
-            # - Eğer talimat boyutu 2 byte (short jump) veya 1+1 kalıntı ise ilk byte SHORT_OPCODES[bayrak]
-            # - Eğer talimat boyutu 5/6 byte (near conditional jump: 0F 8x rel32) ise ilk byte 0x0F'dir!
             if boyut <= 2:
                 orijinal_ilk_byte = SHORT_OPCODES[bayrak]
             else:
@@ -98,8 +117,9 @@ def deobfuscate_binary(girdi_yolu: str, cikti_yolu: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        print(f"Kullanim: {sys.argv[0]} <korumali_binary> <temiz_cikti_binary>")
+    if len(sys.argv) < 3:
+        print(f"Kullanim: {sys.argv[0]} <korumali_binary> <temiz_cikti_binary> [nanomite_tablo.h]")
         sys.exit(1)
 
-    deobfuscate_binary(sys.argv[1], sys.argv[2])
+    tablo_arg = sys.argv[3] if len(sys.argv) >= 4 else "nanomite_tablo.h"
+    deobfuscate_binary(sys.argv[1], sys.argv[2], tablo_arg)

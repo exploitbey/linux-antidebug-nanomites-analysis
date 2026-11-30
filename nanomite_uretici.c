@@ -2,18 +2,19 @@
  * nanomite_uretici.c — ELF .nanomited Bölümü INT3 Yamalayıcı ve Tablo Üretici
  * Yazar: expo
  *
- * objdump -j .nanomited -d <hedef> | grep j > nanomites.lst çıktısını okuyarak:
+ * objdump -j .nanomited -d <hedef> çıktısındaki dallanma satırlarını okuyarak:
  *   1. Her dallanma talimatının (je, jne, jle, jg, jmp) adresini, boyutunu,
  *      koşul sağlandığında gidilecek hedef adresini (target1) ve koşul
  *      sağlanmadığında düşülecek bir sonraki talimat adresini (target0) hesaplar.
  *   2. İkili dosyadaki (binary) dallanma talimatının ilk baytını 0xCC (INT3)
  *      ile ezer (geri kalan baytlar disassembler'ları yanıltan junk code olur).
- *   3. Çalışma zamanı izleyicisinin (nanomite_calistirici) kullanacağı C dizisini üretir.
+ *   3. Çalışma zamanı izleyicisinin (nanomite_calistirici) doğrudan #include
+ *      edebileceği C başlık yapısı (struct nanomite_t nm_tablosu[]) üretir.
  *
  * Kullanım:
  *   cp hedef_program hedef_program_korumali
- *   objdump -j .nanomited -d hedef_program_korumali | grep j > nanomites.lst
- *   ./nanomite_uretici nanomites.lst hedef_program_korumali
+ *   objdump -j .nanomited -d hedef_program_korumali | grep -E "\sj(mp|e|ne|le|g)\s" > nanomites.lst
+ *   ./nanomite_uretici nanomites.lst hedef_program_korumali > nanomite_tablo.h
  */
 
 #include <stdio.h>
@@ -40,6 +41,15 @@ int main(int argc, char *argv[]) {
         HATA_CIKIS("[-] Dosyalar acilamadi");
     }
 
+    printf("#ifndef NANOMITE_TABLO_H\n");
+    printf("#define NANOMITE_TABLO_H\n\n");
+    printf("struct nanomite_t {\n");
+    printf("    uint64_t    offset;\n");
+    printf("    uint64_t    target1;\n");
+    printf("    uint64_t    target0;\n");
+    printf("    int         kosul_id;\n");
+    printf("    const char *bayrak;\n");
+    printf("};\n\n");
     printf("struct nanomite_t nm_tablosu[] = {\n");
 
     char satir[1024], fazlalik[1024], bayrak[16];
@@ -94,7 +104,8 @@ int main(int argc, char *argv[]) {
         if (write(f, &int3_opcode, 1) != 1)        HATA_CIKIS("write");
     }
 
-    printf("    {0, 0, 0, 0, NULL}\n};\n");
+    printf("    {0, 0, 0, 0, NULL}\n};\n\n");
+    printf("#endif /* NANOMITE_TABLO_H */\n");
 
     fclose(fi);
     close(f);
